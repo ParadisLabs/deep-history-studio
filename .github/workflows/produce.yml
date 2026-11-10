@@ -19,7 +19,6 @@ jobs:
       OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
       OPSHUB_STUDIO: deep-history
       HUB_URL: ${{ secrets.HUB_URL }}
-      OPSHUB_URL: ${{ secrets.OPSHUB_URL }}
       HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
     steps:
       - name: Checkout
@@ -96,7 +95,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           HUB_URL: ${{ secrets.HUB_URL }}
-          OPSHUB_URL: ${{ secrets.OPSHUB_URL }}
           HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
           GITHUB_REPOSITORY: ${{ github.repository }}
 

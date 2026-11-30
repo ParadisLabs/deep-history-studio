@@ -34,8 +34,18 @@ def main(argv):
     detail = (f"verdict={qa.get('verdict', 'missing')} "
               f"synthetic={qa.get('synthetic', '?')} "
               f"weights={qa.get('weighted_score', '?')}")
-    out = report(status, stage, 100 if result else 0, detail, manifest,
-                 qa=qa, env={**os.environ, "OPSHUB_JOB_ID": os.environ.get("OPSHUB_JOB_ID", "")})
+    workflow_url = ""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+    if repository and run_id:
+        workflow_url = f"{server}/{repository}/actions/runs/{run_id}"
+    if workflow_url:
+        qa = {**qa, "workflow_run_url": workflow_url,
+              "artifact_name": "phase3-production"}
+    out = report(status, stage, 100 if result else 0, detail,
+                 workflow_url or manifest, qa=qa,
+                 env={**os.environ, "OPSHUB_JOB_ID": os.environ.get("OPSHUB_JOB_ID", "")})
     print(f"[report] {status}/{stage} -> {out}")
     return 1 if out.get("error") else 0
 

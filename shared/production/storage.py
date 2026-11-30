@@ -37,11 +37,20 @@ def _env(env: Optional[Dict[str, str]], key: str) -> str:
 def upload_artifacts(job_id: str, result: Dict[str, Any], *,
                      env: Optional[Dict[str, str]] = None,
                      transport: Optional[Transport] = None) -> Dict[str, Any]:
-    hub = (_env(env, "HUB_URL") or _env(env, "OPSHUB_URL")).rstrip("/")
+    hub = (_env(env, "HUB_URL") or _env(env, "OPSHUB_URL")).strip()
     secret = _env(env, "HUB_WEBHOOK_SECRET")
     if not hub or not secret:
         return {"enabled": False, "uploaded": [], "errors": [],
                 "reason": "HUB_URL/HUB_WEBHOOK_SECRET not configured"}
+    if "://" not in hub:
+        hub = "https://" + hub
+    parsed_hub = urllib.parse.urlsplit(hub)
+    if parsed_hub.scheme not in ("https", "http") or not parsed_hub.netloc:
+        return {"enabled": False, "uploaded": [], "errors": [],
+                "reason": "HUB_URL is not a valid HTTP(S) origin"}
+    # OpsHub is a root-mounted Worker. Ignore stale path suffixes in older
+    # repository secrets (for example /api) so /files always reaches the route.
+    hub = f"{parsed_hub.scheme}://{parsed_hub.netloc}"
 
     items: List[Dict[str, Any]] = []
     for art in result.get("artifacts") or []:
@@ -80,7 +89,16 @@ def upload_artifacts(job_id: str, result: Dict[str, Any], *,
         try:
             status, text = fn("POST", hub + "/files/" + url_key, headers, body)
             if 200 <= int(status) < 300:
-                uploaded.append({"key": key, "sha256": digest, "bytes": len(body)})
+                try:
+                    receipt = json.loads(text)
+                except Exception:
+                    receipt = {}
+                if (receipt.get("stored") is not True or receipt.get("sha256") != digest
+                        or int(receipt.get("size") or -1) != len(body)):
+                    errors.append({"key": key, "status": status,
+                                   "detail": "OpsHub upload receipt failed checksum/size verification"})
+                else:
+                    uploaded.append({"key": key, "sha256": digest, "bytes": len(body)})
             else:
                 errors.append({"key": key, "status": status, "detail": text[:160]})
         except Exception as exc:  # noqa: BLE001 - never abort a render

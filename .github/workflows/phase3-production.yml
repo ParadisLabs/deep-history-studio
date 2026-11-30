@@ -45,6 +45,8 @@ jobs:
       GEMINI_SEARCH_GROUNDING: "true"
       LANDSCAPE_SECONDS: "480"
       LANDSCAPE_FPS: "15"
+      LANDSCAPE_SECONDS: "480"
+      LANDSCAPE_FPS: "15"
     steps:
       - uses: actions/checkout@v4
 
@@ -64,8 +66,8 @@ jobs:
 
       - name: Produce (vertical + landscape, H.264/AAC)
         env:
-          TOPIC: ${{ inputs.topic || github.event.client_payload.topic || 'OpsHub synthetic validation' }}
-          SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic }}
+          TOPIC: ${{ inputs.topic || github.event.client_payload.topic || 'How the Silk Road connected the ancient world' }}
+          SYNTHETIC: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[live-production]')) || inputs.synthetic || github.event.client_payload.synthetic == true }}
         run: |
           set -euo pipefail
           ARGS=(--out artifacts/production --json)

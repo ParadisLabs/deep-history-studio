@@ -37,6 +37,6 @@ jobs:
       - name: Install studio dependencies
         run: pip install -r requirements.txt
       - name: Compile production pipeline and renderer
-        run: python -m py_compile pipeline.py renderer.py render_quality.py hub.py job_report.py
+        run: python -m py_compile pipeline.py renderer.py render_quality.py hub.py job_report.py free_video.py
       - name: Run studio tests
         run: python -m unittest discover -s tests -v

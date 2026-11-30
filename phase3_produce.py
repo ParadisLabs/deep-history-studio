@@ -12,12 +12,14 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any, Dict, List
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from shared.production import runner  # noqa: E402
+from shared.production.editorial import validate_dossier  # noqa: E402
 from shared.production.providers.chain import ProviderChain  # noqa: E402
 from shared.production.providers.gemini import GeminiProvider  # noqa: E402
 from shared.production.providers.groq import GroqProvider  # noqa: E402
@@ -60,6 +62,7 @@ def main(argv: List[str]) -> int:
     studio = studio_name()
     parser = argparse.ArgumentParser(description=f"Phase 3 production: {studio}")
     parser.add_argument("--topic", default="")
+    parser.add_argument("--research-dossier", default="", help="JSON dossier under research/dossiers/ (required for live production)")
     parser.add_argument("--out", default=os.path.join("artifacts", "production"))
     parser.add_argument("--mode", default="auto", choices=["auto", "synthetic", "live"])
     parser.add_argument("--short-seconds", type=float,
@@ -73,6 +76,41 @@ def main(argv: List[str]) -> int:
     parser.add_argument("--no-tts", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+
+    topic = args.topic.strip()
+    research_dossier = None
+    if args.mode == "synthetic":
+        if args.research_dossier:
+            raise SystemExit("Synthetic runs must not load a live research dossier")
+        topic = topic or "OpsHub synthetic validation"
+    else:
+        if not topic:
+            raise SystemExit("Live production requires a specific --topic")
+        if not args.research_dossier:
+            raise SystemExit("Live production requires --research-dossier under research/dossiers/")
+        relative_path = Path(args.research_dossier)
+        if relative_path.is_absolute():
+            raise SystemExit("Research dossier path must be relative to the repository")
+        dossier_root = (Path(HERE) / "research" / "dossiers").resolve()
+        dossier_path = (Path(HERE) / relative_path).resolve()
+        if dossier_root not in dossier_path.parents or not dossier_path.is_file():
+            raise SystemExit("Research dossier must be an existing file under research/dossiers/")
+        if dossier_path.stat().st_size > 250_000:
+            raise SystemExit("Research dossier exceeds the 250 KB size limit")
+        try:
+            research_dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"Could not read research dossier: {exc}") from exc
+        if not isinstance(research_dossier, dict):
+            raise SystemExit("Research dossier must be a JSON object")
+        if research_dossier.get("synthetic") is True:
+            raise SystemExit("Synthetic dossiers cannot be used for live production")
+        dossier_errors = validate_dossier(studio, research_dossier)
+        if dossier_errors:
+            raise SystemExit("Research dossier failed editorial validation: " + "; ".join(dossier_errors))
+        dossier_topic = str(research_dossier.get("topic") or research_dossier.get("case_title") or "").strip()
+        if dossier_topic and topic.casefold() not in dossier_topic.casefold() and dossier_topic.casefold() not in topic.casefold():
+            raise SystemExit("The workflow topic does not match the research dossier topic/case title")
 
     ensure_tools()
     env = dict(os.environ)
@@ -92,7 +130,7 @@ def main(argv: List[str]) -> int:
         asset_sources.extend([WikimediaProvider(env), InternetArchiveProvider(env)])
 
     ctx: Dict[str, Any] = {
-        "llm": build_llm(env, args.mode, args.topic),
+        "llm": build_llm(env, args.mode, topic),
         "ledger": ledger,
         "asset_sources": asset_sources,
         "outdir": outdir,
@@ -102,12 +140,13 @@ def main(argv: List[str]) -> int:
         "short_fps": args.short_fps,
         "landscape_seconds": args.landscape_seconds,
         "landscape_fps": args.landscape_fps,
-        "production_mode": "test",
+        "production_mode": "test" if args.mode == "synthetic" else "live",
         "voice": env.get("TTS_VOICE", "en-US-GuyNeural"),
         "voice_tr": env.get("TTS_VOICE_TR", "tr-TR-AhmetNeural"),
+        "research_dossier": research_dossier,
     }
 
-    summary = runner.run_all(ctx, topic=args.topic, studios_to_run=[studio], dedupe=True,
+    summary = runner.run_all(ctx, topic=topic, studios_to_run=[studio], dedupe=True,
                               job_id=os.environ.get("OPSHUB_JOB_ID") or None)
     print(json.dumps(summary, indent=1, default=str) if args.json
           else f"{studio}: {summary['statuses']}")

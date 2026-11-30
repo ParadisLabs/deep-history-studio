@@ -1,4 +1,8 @@
 
+## Creative direction
+
+See [Deep History Stickman Direction & Acceptance](docs/creative-direction/DEEP_HISTORY_STICKMAN_GUIDE.md) for the visual consistency, pacing, audio, licensing and review contract.
+
 ## OpsHub
 
 One shared module, `hub.py`, feeds and is triggered by OpsHub in every studio.

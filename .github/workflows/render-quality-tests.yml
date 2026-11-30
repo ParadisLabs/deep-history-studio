@@ -12,6 +12,10 @@ on:
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/render-quality-tests.yml"
+      - ".github/workflows/phase3-production.yml"
+      - "phase3_produce.py"
+      - "report_production.py"
+      - "shared/production/**"
   push:
     branches: ["main"]
     paths:

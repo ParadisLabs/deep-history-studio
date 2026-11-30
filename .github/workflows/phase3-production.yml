@@ -10,6 +10,8 @@ on:
         description: "Use deterministic synthetic content (no AI calls)"
         type: boolean
         default: false
+  repository_dispatch:
+    types: [opshub.synthetic_test]
 
 permissions:
   contents: read
@@ -20,6 +22,7 @@ concurrency:
 
 jobs:
   produce:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'repository_dispatch' && github.event.client_payload.synthetic == true)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -29,6 +32,7 @@ jobs:
       HUB_URL: ${{ secrets.HUB_URL }}
       HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
       OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
+      OPSHUB_STUDIO: deep-history
       LANDSCAPE_SECONDS: "480"
       LANDSCAPE_FPS: "15"
     steps:
@@ -50,8 +54,8 @@ jobs:
 
       - name: Produce (vertical + landscape, H.264/AAC)
         env:
-          TOPIC: ${{ inputs.topic }}
-          SYNTHETIC: ${{ inputs.synthetic }}
+          TOPIC: ${{ inputs.topic || github.event.client_payload.topic }}
+          SYNTHETIC: ${{ inputs.synthetic || github.event.client_payload.synthetic }}
         run: |
           set -euo pipefail
           ARGS=(--out artifacts/production --json)

@@ -27,6 +27,7 @@ from shared.production.providers.wikimedia import WikimediaProvider  # noqa: E40
 from shared.production.render import ensure_tools  # noqa: E402
 from shared.production.synthetic import SyntheticLLM  # noqa: E402
 from shared.production.usage import UsageLedger  # noqa: E402
+from shared.production.jobclient import JobClient  # noqa: E402
 
 STUDIO_BY_DIR = {
     "faceless-studio": "trendscope",
@@ -46,13 +47,14 @@ def build_llm(env: Dict[str, str], mode: str, topic: str) -> Any:
     if mode == "synthetic":
         return SyntheticLLM(topic)
     providers = []
-    if str(env.get("GROQ_API_KEY", "")).strip():
-        providers.append(GroqProvider(env))
+    # Gemini is first so research can use Google Search grounding; Groq remains
+    # the fast fallback for drafting when Gemini is rate-limited.
     if str(env.get("GEMINI_API_KEY", "")).strip():
         providers.append(GeminiProvider(env))
+    if str(env.get("GROQ_API_KEY", "")).strip():
+        providers.append(GroqProvider(env))
     if not providers:
-        print("[phase3] no AI credential present - using synthetic content", file=sys.stderr)
-        return SyntheticLLM(topic)
+        raise RuntimeError("live production requires GEMINI_API_KEY or GROQ_API_KEY; synthetic fallback is disabled")
     return ProviderChain(providers)
 
 
@@ -61,7 +63,9 @@ def main(argv: List[str]) -> int:
     parser = argparse.ArgumentParser(description=f"Phase 3 production: {studio}")
     parser.add_argument("--topic", default="")
     parser.add_argument("--out", default=os.path.join("artifacts", "production"))
-    parser.add_argument("--mode", default="auto", choices=["auto", "synthetic", "live"])
+    parser.add_argument("--mode", default="live", choices=["auto", "synthetic", "live"])
+    parser.add_argument("--language", default=os.environ.get("OPSHUB_LANGUAGE", ""))
+    parser.add_argument("--format", default="", choices=["", "short", "documentary"])
     parser.add_argument("--short-seconds", type=float,
                         default=float(os.environ.get("SHORT_SECONDS", "42")))
     parser.add_argument("--short-fps", type=int,
@@ -102,13 +106,36 @@ def main(argv: List[str]) -> int:
         "short_fps": args.short_fps,
         "landscape_seconds": args.landscape_seconds,
         "landscape_fps": args.landscape_fps,
-        "production_mode": "test",
+        "production_mode": "test" if args.mode == "synthetic" else "live",
+        "require_real_tts": args.mode != "synthetic",
+        "require_durable_storage": args.mode != "synthetic",
+        "require_assets": args.mode != "synthetic" and studio != "deep-history",
+        "visual_engine": "stickman" if studio == "deep-history" else "licensed-stock",
         "voice": env.get("TTS_VOICE", "en-US-GuyNeural"),
         "voice_tr": env.get("TTS_VOICE_TR", "tr-TR-AhmetNeural"),
     }
 
-    summary = runner.run_all(ctx, topic=args.topic, studios_to_run=[studio], dedupe=True,
-                              job_id=os.environ.get("OPSHUB_JOB_ID") or None)
+    language = args.language or {"trendscope": "en", "true-crime": "tr", "deep-history": "en"}[studio]
+    job_id = os.environ.get("OPSHUB_JOB_ID") or None
+    client = JobClient(env.get("HUB_URL") or env.get("OPSHUB_URL", ""),
+                       env.get("HUB_WEBHOOK_SECRET", ""))
+
+    def progress(event: Dict[str, Any]) -> None:
+        if not job_id or not client.configured():
+            return
+        try:
+            client.update(job_id, status="running", stage=event["stage"],
+                          progress=event["progress"], detail=event.get("detail", ""))
+        except Exception as exc:  # telemetry failure must not abort rendering
+            print(f"[opshub] progress update unavailable: {type(exc).__name__}", file=sys.stderr)
+
+    chosen_format = args.format or ("documentary" if studio == "deep-history" else "short")
+    summary = runner.run_all(
+        ctx, topic=args.topic, studios_to_run=[studio], dedupe=True,
+        job_id=job_id, language=language, format=chosen_format,
+        requested_by=env.get("OPSHUB_REQUESTED_BY", "opshub-dashboard"),
+        on_progress=progress,
+    )
     print(json.dumps(summary, indent=1, default=str) if args.json
           else f"{studio}: {summary['statuses']}")
     return 1 if summary["failed_or_cancelled"] else 0

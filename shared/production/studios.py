@@ -336,7 +336,7 @@ def trendscope(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
         "STAGE:script\nWrite a 35-55 second vertical script. JSON only. "
         "Every factual scene must include source_ids with at least two IDs from "
         "independent sources in the research dossier. Do not introduce unsupported facts.\n"
-        "RESEARCH:\n" + json.dumps(research)[:6000],
+        "RESEARCH:\n" + json.dumps(research)[:12000],
         schema={"stage": "script", "required": ["title", "scenes"],
                 "types": {"title": "str", "scenes": "list"},
                 "min_items": {"scenes": 4}},
@@ -435,7 +435,7 @@ def true_crime(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
         "STAGE:script\nTurkish investigative narration, 40-55 seconds, neutral tone, "
         "no sensationalism. Every scene must include source_ids from the dossier and a "
         "legal/evidentiary status. Never present an allegation as a conviction. JSON only.\n"
-        "DOSSIER:\n" + json.dumps(dossier)[:6000],
+        "DOSSIER:\n" + json.dumps(dossier)[:12000],
         schema={"stage": "script", "required": ["title", "scenes"],
                 "types": {"title": "str", "scenes": "list"},
                 "min_items": {"scenes": 4}},
@@ -543,7 +543,7 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
         "from the research dossier. JSON only.\n"
         "VISUAL STYLE: " + DEEP_HISTORY_STYLE + "\n"
         "NARRATOR: " + str(narrator.get("name") or "the recurring explorer") + "\n"
-        "RESEARCH:\n" + json.dumps(research)[:6000]
+        "RESEARCH:\n" + json.dumps(research)[:12000]
     )
     script = _deep_generate(
         llm, script_prompt,

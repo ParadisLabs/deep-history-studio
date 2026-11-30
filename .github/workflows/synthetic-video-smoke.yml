@@ -1,0 +1,80 @@
+name: Deep History synthetic video smoke
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/synthetic-video-smoke.yml"
+      - "phase3_produce.py"
+      - "report_production.py"
+      - "shared/production/**"
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Synthetic test topic"
+        required: false
+        default: "Deep History synthetic render validation"
+      synthetic:
+        description: "Use deterministic synthetic content"
+        type: boolean
+        default: true
+  repository_dispatch:
+    types: [opshub.synthetic_smoke]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-history-synthetic-smoke
+  cancel-in-progress: false
+
+jobs:
+  render:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.client_payload.synthetic == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HUB_URL: ${{ secrets.HUB_URL }}
+      HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
+      OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
+      OPSHUB_STUDIO: deep-history
+      LANDSCAPE_SECONDS: ${{ (github.event_name == 'push' || github.event.client_payload.synthetic == true || inputs.synthetic) && '45' || '480' }}
+      LANDSCAPE_FPS: ${{ (github.event_name == 'push' || github.event.client_payload.synthetic == true || inputs.synthetic) && '15' || '24' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          ffmpeg -version | head -1
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Render deterministic synthetic video
+        env:
+          TOPIC: ${{ inputs.topic || github.event.client_payload.topic || 'Deep History synthetic render validation' }}
+          SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic }}
+        run: |
+          set -euo pipefail
+          ARGS=(--out artifacts/production --json)
+          if [ -n "${TOPIC:-}" ]; then ARGS+=(--topic "$TOPIC"); fi
+          if [ "${SYNTHETIC:-false}" = "true" ]; then ARGS+=(--mode synthetic --no-tts); fi
+          python phase3_produce.py "${ARGS[@]}" | tee production.json
+      - name: Report QA to OpsHub
+        if: always()
+        run: python report_production.py production.json
+      - name: Upload MP4 and QA artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-history-synthetic-video
+          path: |
+            artifacts/production/**/*.mp4
+            artifacts/production/**/*.srt
+            artifacts/production/**/manifest.json
+            artifacts/production/usage.json
+            production.json
+          if-no-files-found: error
+          retention-days: 14

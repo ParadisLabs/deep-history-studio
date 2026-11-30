@@ -179,7 +179,7 @@ def search_free_videos(keyword: str, cache_dir: str = "memory/free_video_cache",
             results.extend(provider(keyword, limit=limit, timeout=timeout))
             provider_succeeded = True
         except Exception as exc:
-            print(f"[free-video] {provider.__name__} unavailable: {exc}")
+            print(f"[free-video] {getattr(provider, '__name__', provider.__class__.__name__)} unavailable: {exc}")
     results.sort(key=lambda x: x.get("relevance", 0), reverse=True)
     results = results[:limit]
     # Cache valid empty searches, but never cache a total provider outage.

@@ -255,8 +255,11 @@ def make_segment(image: str, audio: str, out_path: str, *, width: int, height: i
                  fps: int, seconds: float, caption: str = "",
                  watermark: str = "",
                  ken_burns: bool = False, preset: str = PRESET_DEFAULT,
-                 crf: int = 23) -> str:
-    if not os.path.exists(image):
+                 crf: int = 23, video_source: Optional[str] = None) -> str:
+    if video_source:
+        if not os.path.exists(video_source):
+            raise RenderError(f"missing scene video: {video_source}")
+    elif not image or not os.path.exists(image):
         raise RenderError(f"missing scene image: {image}")
     if not os.path.exists(audio):
         raise RenderError(f"missing scene audio: {audio}")
@@ -266,7 +269,7 @@ def make_segment(image: str, audio: str, out_path: str, *, width: int, height: i
         caption_path = out_path + ".caption.txt"
         with open(caption_path, "w") as f:
             f.write(wrap_text(caption))
-    vf = _video_filter(width, height, fps, ken_burns=ken_burns,
+    vf = _video_filter(width, height, fps, ken_burns=(ken_burns and not video_source),
                        caption_path=caption_path)
     watermark_path = None
     font = font_path()
@@ -285,10 +288,12 @@ def make_segment(image: str, audio: str, out_path: str, *, width: int, height: i
             # No freetype in this build: draw an unmistakable red band instead.
             vf += (f",drawbox=x=0:y=0:w={width}:h={max(8, height // 16)}:"
                    f"color=red@0.8:t=fill")
-    cmd = [
-        ffmpeg_bin(), "-y", "-loglevel", "error",
-        "-loop", "1", "-framerate", str(fps), "-i", image,
-        "-i", audio,
+    cmd = [ffmpeg_bin(), "-y", "-loglevel", "error"]
+    if video_source:
+        cmd += ["-stream_loop", "-1", "-i", video_source, "-i", audio]
+    else:
+        cmd += ["-loop", "1", "-framerate", str(fps), "-i", image, "-i", audio]
+    cmd += [
         "-filter_complex",
         f"[0:v]{vf}[v];"
         f"[1:a]apad,aresample={AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo[a]",
@@ -439,14 +444,16 @@ def render_episode(scenes: Sequence[Dict[str, Any]], out_path: str, *,
         if duration <= 0:
             raise RenderError(f"scene {i} has no duration")
         image = scene.get("image")
+        video_source = scene.get("video_source")
         audio = scene.get("audio")
-        if not image or not audio:
-            raise RenderError(f"scene {i} is missing image or audio")
+        if not (image or video_source) or not audio:
+            raise RenderError(f"scene {i} is missing visual media or audio")
         seg = os.path.join(work, f"seg_{i:03d}.mp4")
-        make_segment(image, audio, seg, width=width, height=height, fps=fps,
+        make_segment(image or "", audio, seg, width=width, height=height, fps=fps,
                      seconds=duration, caption=str(scene.get("caption") or ""),
                      watermark=watermark,
-                     ken_burns=ken_burns, preset=preset, crf=crf)
+                     ken_burns=ken_burns, preset=preset, crf=crf,
+                     video_source=video_source)
         segments.append(seg)
         cues.append({"start": round(clock, 3), "end": round(clock + duration, 3),
                      "text": str(scene.get("narration") or scene.get("caption") or "")})

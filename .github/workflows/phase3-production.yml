@@ -13,6 +13,9 @@ on:
       topic:
         description: "Optional topic brief"
         required: false
+      research_dossier:
+        description: "Committed JSON dossier under research/dossiers/ (required for live runs)"
+        required: false
       synthetic:
         description: "Use deterministic synthetic content (no AI calls)"
         type: boolean
@@ -67,12 +70,14 @@ jobs:
 
       - name: Produce (vertical + landscape, H.264/AAC)
         env:
-          TOPIC: ${{ inputs.topic || github.event.client_payload.topic || 'OpsHub synthetic validation' }}
+          TOPIC: ${{ inputs.topic || github.event.client_payload.topic || '' }}
+          RESEARCH_DOSSIER: ${{ inputs.research_dossier || github.event.client_payload.research_dossier || '' }}
           SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic == true }}
         run: |
           set -euo pipefail
           ARGS=(--out artifacts/production --json)
           if [ -n "${TOPIC:-}" ]; then ARGS+=(--topic "$TOPIC"); fi
+          if [ -n "${RESEARCH_DOSSIER:-}" ]; then ARGS+=(--research-dossier "$RESEARCH_DOSSIER"); fi
           if [ "${SYNTHETIC:-false}" = "true" ]; then ARGS+=(--mode synthetic --no-tts); fi
           python phase3_produce.py "${ARGS[@]}" | tee production.json
 

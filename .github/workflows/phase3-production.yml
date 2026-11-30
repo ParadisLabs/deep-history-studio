@@ -21,7 +21,7 @@ on:
         type: boolean
         default: true
   repository_dispatch:
-    types: [opshub.synthetic_test]
+    types: [opshub.synthetic_smoke]
 
 permissions:
   contents: read

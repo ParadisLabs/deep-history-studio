@@ -2,9 +2,8 @@
 
 FEED
   POST {HUB_URL|OPSHUB_URL}/ingest with schema_version 1 events, signed with
-  x-hub-signature-256 when HUB_WEBHOOK_SECRET is set. If that route errors, the
-  same event is retried against the older unsigned {OPSHUB_URL}/emit shape, so
-  both generations of the hub keep working. Emitting is never fatal.
+  x-hub-signature-256 when HUB_WEBHOOK_SECRET is set. If that route errors, reporting fails closed; unsigned legacy /emit retries
+  are intentionally disabled. Emitting is never fatal.
 
 TRIGGER
   A repository_dispatch of type `opshub.produce` starts a run. Workflows pass
@@ -45,13 +44,12 @@ def _slug(value, default="series"):
 
 
 def _base():
-    raw = os.environ.get("HUB_URL") or os.environ.get("OPSHUB_URL") or "https://site-383ef7b599e542209e6a7c00f9ab7638.freebuff.page"
+    raw = os.environ.get("HUB_URL") or os.environ.get("OPSHUB_URL") or ""
     return raw.strip().rstrip("/")
 
 
 def _secret():
-    return (os.environ.get("HUB_WEBHOOK_SECRET")
-            or os.environ.get("OPSHUB_SECRET") or "").strip()
+    return os.environ.get("HUB_WEBHOOK_SECRET", "").strip()
 
 
 def channel():
@@ -62,11 +60,15 @@ def channel():
     return os.path.basename(here) or "studio"
 
 
-def _post(url, body, secret, legacy=False):
-    headers = {"Content-Type": "application/json", "User-Agent": UA}
-    if secret and not legacy:
-        headers["x-hub-signature-256"] = "sha256=" + hmac.new(
-            secret.encode(), body, hashlib.sha256).hexdigest()
+def _post(url, body, secret):
+    if not secret:
+        raise RuntimeError("HUB_WEBHOOK_SECRET is not configured")
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": UA,
+        "x-hub-signature-256": "sha256=" + hmac.new(
+            secret.encode(), body, hashlib.sha256).hexdigest(),
+    }
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=15) as resp:
         return resp.status, resp.read()[:200].decode("utf-8", "replace")
@@ -95,23 +97,16 @@ def emit(event_type, *, series_id, episode_number=None, event_id=None, **fields)
     ev.update({k: v for k, v in fields.items() if v is not None})
     body = json.dumps(ev, ensure_ascii=False).encode()
 
-    first = None
+    secret = _secret()
+    if not secret:
+        print("[hub] HUB_WEBHOOK_SECRET is not configured - refusing unsigned event")
+        return False
     try:
-        status, resp = _post(base + "/ingest", body, _secret())
+        status, resp = _post(base + "/ingest", body, secret)
         print(f"[hub] {event_type} -> /ingest {status} {resp}")
-        return True
+        return 200 <= status < 300
     except Exception as e:
-        first = e
-
-    try:  # legacy hub generation: unsigned, event name in the body
-        legacy = {"event": event_type, **ev}
-        status, resp = _post(base + "/emit",
-                             json.dumps(legacy, ensure_ascii=False).encode(),
-                             "", legacy=True)
-        print(f"[hub] {event_type} -> /emit (legacy) {status} {resp}")
-        return True
-    except Exception as second:
-        print(f"[hub] emit failed (non-fatal): /ingest {first} | /emit {second}")
+        print(f"[hub] emit failed (non-fatal): /ingest {e}")
         return False
 
 

@@ -32,8 +32,9 @@ ALLOWED_CASE_STATUS = {"allegation", "charge", "conviction", "unresolved"}
 TRENDSCOPE_STYLE = "clean editorial technology imagery; no fabricated product screenshots"
 TRUE_CRIME_STYLE = ("restrained evidence-led documentary: maps, courthouse exteriors and "
                     "public exhibits; never victims, minors or gore")
-DEEP_HISTORY_STYLE = ("restrained archival documentary: maps, artefacts, architecture and "
-                      "public-domain photographs; muted palette; no gore, no reenactment violence")
+DEEP_HISTORY_STYLE = ("hand-drawn historical stick-figure documentary: slim expressive stick people, "
+                      "warm paper, fine ink contours, muted map and artefact accents; no photorealistic "
+                      "reenactments, no gore, no invented archival photographs")
 MIN_WORDS_PER_SECOND = 2.0  # 120 wpm floor; short scripts must be rejected, not padded
 
 
@@ -168,7 +169,8 @@ def _make_scenes(script: Dict[str, Any], image_dir: str, audio_dir: str, *,
                  width: int, height: int, total_seconds: float,
                  voice: str, allow_tts: bool,
                  pixabay: Any = None, asset_sources: Optional[Sequence[Any]] = None,
-                 job_id: str = "", visual_style: str = "") -> List[Dict[str, Any]]:
+                 job_id: str = "", visual_style: str = "",
+                 stickman: bool = False) -> List[Dict[str, Any]]:
     raw = script.get("scenes") or script.get("chapters") or []
     if not raw:
         raise ValueError("script has no scenes")
@@ -203,8 +205,14 @@ def _make_scenes(script: Dict[str, Any], image_dir: str, audio_dir: str, *,
             except Exception as exc:  # noqa: BLE001 - stock is optional, fallback is labelled
                 image_error = type(exc).__name__
         if not image:
-            image = _synthetic_image(os.path.join(image_dir, f"scene_{i:02d}.png"),
-                                     width, height, visual, i)
+            image_path = os.path.join(image_dir, f"scene_{i:02d}.png")
+            if stickman:
+                from .stickman import render_stickman_scene
+                image = render_stickman_scene(
+                    image_path, width, height, caption=caption,
+                    visual=visual, index=i)
+            else:
+                image = _synthetic_image(image_path, width, height, visual, i)
         audio = os.path.join(audio_dir, f"scene_{i:02d}.wav")
         spoken = synthesize(narration, audio, voice=voice, allow_network=allow_tts)
         target = round(max(per, float(spoken["seconds"]) + 0.35), 3)
@@ -539,9 +547,9 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
         {"scenes": script["chapters"][:3]}, os.path.join(outdir, "images_short"),
         os.path.join(outdir, "audio_short"), width=short["width"],
         height=short["height"], total_seconds=short["seconds"], voice=voice,
-        allow_tts=allow_tts, pixabay=ctx.get("pixabay"),
-        asset_sources=ctx.get("asset_sources"), job_id=job.job_id,
-        visual_style=DEEP_HISTORY_STYLE)
+        allow_tts=allow_tts, pixabay=None,
+        asset_sources=[], job_id=job.job_id,
+        visual_style=DEEP_HISTORY_STYLE, stickman=True)
     report("rendering", 55, "rendering vertical short")
     short_coverage = _coverage(short_scenes)
     if not synthetic and short_coverage < 0.5:
@@ -557,9 +565,9 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
         {"scenes": script["chapters"]}, os.path.join(outdir, "images_long"),
         os.path.join(outdir, "audio_long"), width=long["width"],
         height=long["height"], total_seconds=long["seconds"], voice=voice,
-        allow_tts=allow_tts, pixabay=ctx.get("pixabay"),
-        asset_sources=ctx.get("asset_sources"), job_id=job.job_id,
-        visual_style=DEEP_HISTORY_STYLE)
+        allow_tts=allow_tts, pixabay=None,
+        asset_sources=[], job_id=job.job_id,
+        visual_style=DEEP_HISTORY_STYLE, stickman=True)
     report("rendering", 85, "rendering landscape documentary")
     long_coverage = _coverage(long_scenes)
     if not synthetic and long_coverage < 0.5:

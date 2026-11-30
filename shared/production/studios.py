@@ -598,7 +598,8 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
         height=short["height"], total_seconds=short["seconds"], voice=voice,
         allow_tts=allow_tts, pixabay=None,
         asset_sources=[], job_id=job.job_id,
-        visual_style=DEEP_HISTORY_STYLE, stickman=True)
+        visual_style=DEEP_HISTORY_STYLE, stickman=True,
+        require_real_tts=ctx.get("require_real_tts", False))
     report("rendering", 55, "rendering vertical short")
     short_coverage = _coverage(short_scenes)
     if not synthetic and short_coverage < 0.5:

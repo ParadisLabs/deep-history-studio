@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import subprocess
+import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from . import media, qa
@@ -164,6 +165,24 @@ def _pad_with_bed(path: str, seconds: float) -> None:
     ]
     subprocess.run(cmd, capture_output=True, text=True, check=True)
     os.replace(tmp, path)
+
+
+def _grounding_domains(data: Dict[str, Any]) -> set:
+    domains = set()
+    for item in data.get("_grounding_sources") or []:
+        url = str(item.get("url") or "")
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower().removeprefix("www.")
+        if parsed.scheme in ("http", "https") and host:
+            domains.add(host)
+    return domains
+
+
+def _require_grounding(data: Dict[str, Any], label: str) -> None:
+    if len(_grounding_domains(data)) < 2:
+        raise RuntimeError(
+            f"{label} research gate: Google Search grounding did not verify two independent domains"
+        )
 
 
 def _make_scenes(script: Dict[str, Any], image_dir: str, audio_dir: str, *,
@@ -340,6 +359,8 @@ def trendscope(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
     errors = _sources_ok(research.get("sources", []), research.get("claims", []))
     if errors:
         raise RuntimeError("trendscope research gate: " + "; ".join(errors))
+    if ctx.get("require_grounded_research", False):
+        _require_grounding(research, "trendscope")
 
     report("writing", 30, "writing script")
     script = llm.generate_json(
@@ -414,6 +435,11 @@ def true_crime(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
         job_id=job.job_id)["data"]
 
     blockers: List[str] = []
+    if ctx.get("require_grounded_research", False):
+        try:
+            _require_grounding(dossier, "true-crime")
+        except RuntimeError as exc:
+            blockers.append(str(exc))
     if len({str(s.get("id")) for s in dossier.get("sources", [])}) < 2:
         blockers.append("fewer than two independent sources")
     for i, item in enumerate(dossier.get("allegations", []), start=1):
@@ -519,6 +545,8 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
         job_id=job.job_id)
     if research.get("_moderation_blocked"):
         return _educational_fallback(job, ctx, report)
+    if ctx.get("require_grounded_research", False):
+        _require_grounding(research, "deep-history")
 
     order = [int(item.get("order", i))
              for i, item in enumerate(research.get("timeline", []), start=1)]

@@ -1,13 +1,6 @@
 name: Phase 3 production
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/phase3-production.yml"
-      - "phase3_produce.py"
-      - "report_production.py"
-      - "shared/production/**"
   workflow_dispatch:
     inputs:
       topic:
@@ -20,8 +13,6 @@ on:
         description: "Use deterministic synthetic content (no AI calls)"
         type: boolean
         default: true
-  repository_dispatch:
-    types: [opshub.synthetic_smoke]
 
 permissions:
   contents: read
@@ -32,7 +23,7 @@ concurrency:
 
 jobs:
   produce:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'repository_dispatch' && github.event.client_payload.synthetic == true)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -49,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Require explicit live-production authorization
-        if: ((github.event_name == 'workflow_dispatch' && inputs.synthetic == false) || (github.event_name == 'repository_dispatch' && github.event.client_payload.synthetic != true)) && vars.PHASE3_LIVE_PRODUCTION_ENABLED != 'true'
+        if: inputs.synthetic == false && vars.PHASE3_LIVE_PRODUCTION_ENABLED != 'true'
         run: |
           echo "Live production is locked. Set PHASE3_LIVE_PRODUCTION_ENABLED=true only after credentials, compliance, and operator approval are verified."
           exit 1
@@ -70,9 +61,9 @@ jobs:
 
       - name: Produce (vertical + landscape, H.264/AAC)
         env:
-          TOPIC: ${{ inputs.topic || github.event.client_payload.topic || '' }}
-          RESEARCH_DOSSIER: ${{ inputs.research_dossier || github.event.client_payload.research_dossier || '' }}
-          SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic == true }}
+          TOPIC: ${{ inputs.topic || '' }}
+          RESEARCH_DOSSIER: ${{ inputs.research_dossier || '' }}
+          SYNTHETIC: ${{ inputs.synthetic }}
         run: |
           set -euo pipefail
           ARGS=(--out artifacts/production --json)

@@ -9,8 +9,6 @@ on:
       - "job_report.py"
       - ".github/workflows/produce.yml"
       - "render_quality.py"
-      - "hub.py"
-      - "job_report.py"
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/render-quality-tests.yml"
@@ -18,6 +16,9 @@ on:
     branches: ["main"]
     paths:
       - "renderer.py"
+      - "pipeline.py"
+      - "hub.py"
+      - "job_report.py"
       - "render_quality.py"
       - "tests/**"
       - ".github/workflows/render-quality-tests.yml"

@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
   repository_dispatch:
-    types: [opshub.synthetic_test]
+    types: [opshub.synthetic_test, opshub.synthetic_smoke, opshub.phase3_produce]
 
 permissions:
   contents: read
@@ -29,17 +29,19 @@ concurrency:
 
 jobs:
   produce:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'repository_dispatch' && github.event.client_payload.synthetic == true)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'repository_dispatch' && (github.event.action == 'opshub.phase3_produce' || github.event.client_payload.synthetic == true))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-      HUB_URL: ${{ secrets.HUB_URL }}
+      HUB_URL: https://opshub.landryparadis012.workers.dev
       HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
       OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
       OPSHUB_STUDIO: deep-history
+      OPSHUB_LANGUAGE: ${{ github.event.client_payload.language || 'en' }}
+      GEMINI_SEARCH_GROUNDING: "true"
       LANDSCAPE_SECONDS: "480"
       LANDSCAPE_FPS: "15"
     steps:
@@ -67,7 +69,11 @@ jobs:
           set -euo pipefail
           ARGS=(--out artifacts/production --json)
           if [ -n "${TOPIC:-}" ]; then ARGS+=(--topic "$TOPIC"); fi
-          if [ "${SYNTHETIC:-false}" = "true" ]; then ARGS+=(--mode synthetic --no-tts); fi
+          if [ "${SYNTHETIC:-false}" = "true" ]; then
+            ARGS+=(--mode synthetic --no-tts)
+          else
+            ARGS+=(--mode live --language "${OPSHUB_LANGUAGE:-en}")
+          fi
           python phase3_produce.py "${ARGS[@]}" | tee production.json
 
       - name: Report QA result to OpsHub

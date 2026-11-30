@@ -109,6 +109,7 @@ def main(argv: List[str]) -> int:
         "production_mode": "test" if args.mode == "synthetic" else "live",
         "require_real_tts": args.mode != "synthetic",
         "require_durable_storage": args.mode != "synthetic",
+        "require_grounded_research": args.mode != "synthetic",
         "require_assets": args.mode != "synthetic" and studio != "deep-history",
         "visual_engine": "stickman" if studio == "deep-history" else "licensed-stock",
         "voice": env.get("TTS_VOICE", "en-US-GuyNeural"),

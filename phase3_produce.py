@@ -95,6 +95,8 @@ def main(argv: List[str]) -> int:
         dossier_path = (Path(HERE) / relative_path).resolve()
         if dossier_root not in dossier_path.parents or not dossier_path.is_file():
             raise SystemExit("Research dossier must be an existing file under research/dossiers/")
+        if dossier_path.stat().st_size > 250_000:
+            raise SystemExit("Research dossier exceeds the 250 KB size limit")
         try:
             research_dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:

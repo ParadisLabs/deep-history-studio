@@ -10,6 +10,14 @@ This guide adapts selected production principles from [kaomei/stickman-video-dir
 - Prefer real hand-drawn objects, maps, timelines, artifacts and evidence marks over decorative dashboards or piles of logos.
 - Avoid photorealistic cutaways, 3D-looking characters, random style shifts and unexplained changes in line weight or color.
 
+## Renderer implementation
+
+The Deep History Phase 3 pipeline now uses the local `shared.production.stickman` renderer for its visual layer. It creates native-ratio 2D artwork with a consistent slim stick-figure character, purposeful whole-body poses, a story-cued prop/setting, warm paper, fine ink lines and a restrained accent palette. Portrait and landscape compositions are authored separately; the renderer does not stretch one ratio into the other.
+
+The first implementation is deliberately deterministic and local: Pillow draws the scenes and the existing FFmpeg renderer adds camera movement, narration, subtitles and the final H.264/AAC encode. It does not call a paid image or video model, scrape other creators' footage, or present generated illustrations as archival evidence. The keyword-to-action mapping is a starter director, not a substitute for factual research or final human visual review. Future iterations can add the full scene-plan, asset-layer and motion-review stages from the upstream Code Engine workflow.
+
+The upstream project is used as a design reference; no upstream scripts or media assets are vendored. Its MIT attribution is retained below.
+
 ## Story and pacing
 
 - Give the opening 30 seconds a dedicated hook pass: a clear question, surprising visual, meaningful action and a reason to continue.

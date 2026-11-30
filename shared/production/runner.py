@@ -58,14 +58,15 @@ class RunRegistry:
             json.dump(self.data, f, indent=1, sort_keys=True)
         os.replace(tmp, self.path)
 
-    def key(self, studio: str, topic: str) -> str:
-        return f"{studio}:{(topic or '').strip().lower()}:{_day()}"
+    def key(self, studio: str, topic: str, mode: str = "test") -> str:
+        return f"{studio}:{mode}:{(topic or '').strip().lower()}:{_day()}"
 
-    def existing(self, studio: str, topic: str) -> Optional[Dict[str, Any]]:
-        return self.data["runs"].get(self.key(studio, topic))
+    def existing(self, studio: str, topic: str, mode: str = "test") -> Optional[Dict[str, Any]]:
+        return self.data["runs"].get(self.key(studio, topic, mode))
 
-    def remember(self, studio: str, topic: str, record: Dict[str, Any]) -> None:
-        self.data["runs"][self.key(studio, topic)] = record
+    def remember(self, studio: str, topic: str, record: Dict[str, Any],
+                 mode: str = "test") -> None:
+        self.data["runs"][self.key(studio, topic, mode)] = record
         self.save()
 
 
@@ -87,14 +88,36 @@ def run_studio(studio: str, job: Job, ctx: Dict[str, Any], *,
         runner.state["stages"].setdefault(stage, {})
         runner.state["stages"][stage]["status"] = "running"
         runner.save()
+        if on_progress:
+            try:
+                on_progress({
+                    "job_id": job.job_id, "studio": studio, "status": "running",
+                    "stage": stage, "progress": int(progress), "detail": str(detail)[:500],
+                })
+            except Exception as exc:  # progress telemetry must not abort production
+                print(f"[opshub] progress update unavailable: {type(exc).__name__}")
 
     started = time.time()
     try:
         result = STUDIO_FUNCS[studio](job, ctx, report)
         if cancel and cancel():
             raise Cancelled("cancelled by operator")
-        # Durable storage is best-effort: a hub/R2 outage never fails a render.
-        result["durable_uploads"] = upload_artifacts(job.job_id, result)
+        # Keep synthetic smoke tests useful during outages, but never clear a
+        # real production for approval unless every required artifact is in R2.
+        uploads = upload_artifacts(job.job_id, result)
+        result["durable_uploads"] = uploads
+        if job.production_mode == "live" and not uploads.get("verified"):
+            failures = list(result.get("blocking_failures") or [])
+            reason = uploads.get("reason") or (
+                "R2 upload failed: " + ", ".join(
+                    str(item.get("status") or item.get("error") or "unknown")
+                    for item in (uploads.get("errors") or [])[:3]
+                )
+            )
+            failures.append("durable OpsHub artifact storage not verified: " + str(reason)[:220])
+            result["blocking_failures"] = failures
+            result["verdict"] = "blocked"
+            result["publishable"] = False
         verdict = str(result.get("verdict") or "")
         status = "blocked" if verdict == "blocked" else "complete"
         runner.state["status"] = status
@@ -128,6 +151,9 @@ def run_all(ctx: Dict[str, Any], *, topic: str = "",
             cancel: Optional[Callable[[], bool]] = None,
             dedupe: bool = True,
             job_id: Optional[str] = None,
+            language: Optional[str] = None,
+            format: str = "short",
+            requested_by: str = "opshub",
             on_progress: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
     """Dispatch three independent jobs; failures stay isolated."""
     targets = list(studios_to_run or STUDIOS)
@@ -138,21 +164,24 @@ def run_all(ctx: Dict[str, Any], *, topic: str = "",
     registry = RunRegistry(os.path.join(ctx["outdir"], "runs.json"))
     jobs: List[Dict[str, Any]] = []
 
+    mode = str(ctx.get("production_mode", "test"))
     for name in targets:
-        previous = registry.existing(name, topic) if dedupe else None
+        # A hub-issued id is always a new explicit run. Never let a previous
+        # synthetic test suppress a real episode with the same topic.
+        previous = registry.existing(name, topic, mode) if dedupe and not job_id else None
         if previous and previous.get("status") in ("complete", "blocked"):
             jobs.append({**previous, "duplicate": True})
             continue
-        # A dispatched job must keep the hub-issued id so QA and approval land
-        # on the same row; manual runs mint a fresh unique id.
         chosen_id = job_id if job_id and len(targets) == 1 else new_job_id(name)
         job = Job(job_id=chosen_id, studio=name, topic=topic,
-                  production_mode=ctx.get("production_mode", "test"))
+                  language=language or {"trendscope": "en", "true-crime": "tr", "deep-history": "en"}[name],
+                  format=format, requested_by=requested_by, production_mode=mode)
         record = run_studio(name, job, ctx, cancel=cancel, on_progress=on_progress)
         record["duplicate"] = False
         registry.remember(name, topic, {"job_id": record["job_id"], "studio": name,
                                         "status": record["status"],
-                                        "at": int(time.time())})
+                                        "production_mode": mode,
+                                        "at": int(time.time())}, mode=mode)
         jobs.append(record)
 
     statuses = {j["studio"]: j["status"] for j in jobs}

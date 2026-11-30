@@ -19,6 +19,7 @@ on:
       - "pipeline.py"
       - "hub.py"
       - "job_report.py"
+      - "free_video.py"
       - "render_quality.py"
       - "tests/**"
       - ".github/workflows/render-quality-tests.yml"

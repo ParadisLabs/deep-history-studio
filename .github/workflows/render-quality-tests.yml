@@ -26,6 +26,9 @@ on:
       - "job_report.py"
       - "free_video.py"
       - "render_quality.py"
+      - "phase3_produce.py"
+      - "report_production.py"
+      - "shared/production/**"
       - "tests/**"
       - ".github/workflows/render-quality-tests.yml"
 
@@ -43,6 +46,6 @@ jobs:
       - name: Install studio dependencies
         run: pip install -r requirements.txt
       - name: Compile production pipeline and renderer
-        run: python -m py_compile pipeline.py renderer.py render_quality.py hub.py job_report.py free_video.py
-      - name: Run studio tests
-        run: python -m unittest discover -s tests -v
+        run: python -m compileall -q phase3_produce.py report_production.py pipeline.py renderer.py render_quality.py hub.py job_report.py free_video.py shared/production
+      - name: Run complete studio regression suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v

@@ -16,7 +16,7 @@ on:
       synthetic:
         description: "Use deterministic synthetic content (no AI calls)"
         type: boolean
-        default: false
+        default: true
   repository_dispatch:
     types: [opshub.synthetic_test]
 
@@ -45,6 +45,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Require explicit live-production authorization
+        if: github.event_name == 'workflow_dispatch' && inputs.synthetic == false && vars.PHASE3_LIVE_PRODUCTION_ENABLED != 'true'
+        run: |
+          echo "Live production is locked. Set PHASE3_LIVE_PRODUCTION_ENABLED=true only after credentials, compliance, and operator approval are verified."
+          exit 1
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -62,7 +68,7 @@ jobs:
       - name: Produce (vertical + landscape, H.264/AAC)
         env:
           TOPIC: ${{ inputs.topic || github.event.client_payload.topic || 'OpsHub synthetic validation' }}
-          SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic }}
+          SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic == true }}
         run: |
           set -euo pipefail
           ARGS=(--out artifacts/production --json)

@@ -376,6 +376,7 @@ def main():
     ap.add_argument("--topic", default=None)
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
+    raise RuntimeError("Legacy Deep History pipeline is retired; use phase3_produce.py with a validated chronology dossier. The Phase 3 path retains the native stick-figure renderer.")
     # --episode wins; positional fallback; produce/notify resolve later anyway
     if not args.episode_id:
         args.episode_id = args.episode

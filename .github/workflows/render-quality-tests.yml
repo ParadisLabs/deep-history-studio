@@ -5,8 +5,12 @@ on:
     paths:
       - "renderer.py"
       - "pipeline.py"
+      - "hub.py"
+      - "job_report.py"
       - ".github/workflows/produce.yml"
       - "render_quality.py"
+      - "hub.py"
+      - "job_report.py"
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/render-quality-tests.yml"
@@ -32,6 +36,6 @@ jobs:
       - name: Install studio dependencies
         run: pip install -r requirements.txt
       - name: Compile production pipeline and renderer
-        run: python -m py_compile pipeline.py renderer.py render_quality.py
+        run: python -m py_compile pipeline.py renderer.py render_quality.py hub.py job_report.py
       - name: Run studio tests
         run: python -m unittest discover -s tests -v

@@ -324,8 +324,21 @@ def _finish(job: Job, studio: str, outdir: str, video_report: Dict[str, Any],
     blockers = list(blocking or [])
     if video_qa["status"] != "passed":
         blockers.append("media QA failed: " + "; ".join(video_qa["errors"][:3]))
+    extra_media_qa = []
+    for extra in extra_videos or []:
+        if not extra.get("path") or not os.path.exists(extra["path"]):
+            blockers.append("landscape video artifact is missing")
+            continue
+        check = media.validate_video(
+            extra["path"], expected_width=extra.get("width"), expected_height=extra.get("height"),
+            min_seconds=max(1.0, float(extra.get("duration") or 0) * 0.9),
+            max_seconds=max(60.0, float(extra.get("duration") or 0) * 1.2))
+        extra_media_qa.append(check)
+        if check["status"] != "passed":
+            blockers.append("additional video media QA failed: " + "; ".join(check["errors"][:3]))
     report = qa.evaluate(scores, blocking_failures=blockers, job_id=job.job_id)
     report["media_validation"] = video_qa
+    report["additional_media_validation"] = extra_media_qa
     report.update(extra_qa or {})
     report["artifacts"] = [{
         "type": "video", "path": video, "bytes": video_report["size_bytes"],
@@ -336,6 +349,16 @@ def _finish(job: Job, studio: str, outdir: str, video_report: Dict[str, Any],
         "subtitles": video_report.get("srt_path"),
         "thumbnail": video_report.get("thumbnail"),
     }] + list(extra_artifacts or [])
+    for extra in extra_videos or []:
+        if not extra.get("path") or not os.path.exists(extra["path"]):
+            continue
+        report["artifacts"].append({
+            "type": "video", "path": extra["path"], "bytes": extra.get("size_bytes"),
+            "sha256": extra.get("sha256"), "duration": extra.get("duration"),
+            "width": extra.get("width"), "height": extra.get("height"),
+            "video_codec": extra.get("video_codec"), "audio_codec": extra.get("audio_codec"),
+            "subtitles": extra.get("srt_path"), "thumbnail": extra.get("thumbnail"),
+        })
     report["manifest"] = {"path": store.manifest_path,
                           "assets": len(store.all()),
                           "problems": store.verify()}

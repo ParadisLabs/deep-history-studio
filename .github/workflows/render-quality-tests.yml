@@ -9,6 +9,10 @@ on:
       - "job_report.py"
       - ".github/workflows/produce.yml"
       - "render_quality.py"
+      - "phase3_produce.py"
+      - "shared/production/**"
+      - "research/dossiers/**"
+      - ".github/workflows/phase3-production.yml"
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/render-quality-tests.yml"
@@ -26,6 +30,10 @@ on:
       - "job_report.py"
       - "free_video.py"
       - "render_quality.py"
+      - "phase3_produce.py"
+      - "shared/production/**"
+      - "research/dossiers/**"
+      - ".github/workflows/phase3-production.yml"
       - "tests/**"
       - ".github/workflows/render-quality-tests.yml"
 
@@ -35,6 +43,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      OPSHUB_STUDIO: deep-history
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from . import media, qa
 from .assets import AssetStore
 from .contracts import Job
+from .editorial import validate_dossier, validate_script_references
 from .narration import synthesize
 from .render import ffmpeg_bin, make_still, probe_duration, render_episode
 
@@ -312,26 +313,37 @@ def trendscope(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
     llm = ctx["llm"]
     outdir = os.path.join(ctx["outdir"], "trendscope")
     report("research", 5, "researching trend")
-    research = llm.generate_json(
-        "STAGE:research\nResearch this technology/trend topic with at least two "
-        "independent sources. Distinguish confirmed facts, developing stories and "
-        "analysis. Never invent quotes or statistics.\nTOPIC: " + (job.topic or "AI agents"),
-        schema={"stage": "research", "required": ["sources", "claims"],
-                "types": {"sources": "list", "claims": "list"},
-                "min_items": {"sources": 2, "claims": 2}},
-        job_id=job.job_id)["data"]
-    errors = _sources_ok(research.get("sources", []), research.get("claims", []))
+    research = ctx.get("research_dossier")
+    if not research:
+        research = llm.generate_json(
+            "STAGE:research\nResearch this technology/trend topic with at least two "
+            "independent sources. Return topic, editorial_angle and discovery_timestamp "
+            "(timezone-aware ISO-8601). For every source return id, HTTPS url, publisher, "
+            "published_at (ISO date) and type. For every claim return text, status "
+            "(confirmed/developing/analysis/disputed) and at least two source IDs from "
+            "different domains. Sources must be no older than 14 days. Never invent "
+            "URLs, quotes or statistics.\nTOPIC: " + (job.topic or "AI agents"),
+            schema={"stage": "research", "required": ["topic", "editorial_angle", "discovery_timestamp", "sources", "claims"],
+                    "types": {"sources": "list", "claims": "list"},
+                    "min_items": {"sources": 2, "claims": 2}},
+            job_id=job.job_id)["data"]
+    errors = validate_dossier("trendscope", research)
     if errors:
         raise RuntimeError("trendscope research gate: " + "; ".join(errors))
 
     report("writing", 30, "writing script")
     script = llm.generate_json(
-        "STAGE:script\nWrite a 35-55 second vertical script. JSON only.\n"
+        "STAGE:script\nWrite a 35-55 second vertical script. JSON only. "
+        "Every factual scene must include source_ids with at least two IDs from "
+        "independent sources in the research dossier. Do not introduce unsupported facts.\n"
         "RESEARCH:\n" + json.dumps(research)[:6000],
         schema={"stage": "script", "required": ["title", "scenes"],
                 "types": {"title": "str", "scenes": "list"},
                 "min_items": {"scenes": 4}},
         job_id=job.job_id)["data"]
+    script_errors = validate_script_references("trendscope", script, research)
+    if script_errors:
+        raise RuntimeError("trendscope script evidence gate: " + "; ".join(script_errors))
     for item in script.get("scenes", []):
         item.setdefault("caption", item.get("narration", ""))
 
@@ -383,32 +395,29 @@ def true_crime(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
     llm = ctx["llm"]
     outdir = os.path.join(ctx["outdir"], "true-crime")
     report("research", 5, "building case dossier")
-    dossier = llm.generate_json(
-        "STAGE:dossier\nBuild a Turkish true-crime case dossier from official and "
-        "primary sources. Every allegation must be labelled allegation, charge, "
-        "conviction or unresolved. Protect victims, minors and private individuals. "
-        "No sensationalism and no invented facts.\nCASE: " + (job.topic or "cold case"),
-        schema={"stage": "dossier",
-                "required": ["case_title", "sources", "allegations"],
-                "types": {"case_title": "str", "sources": "list", "allegations": "list"},
-                "min_items": {"sources": 2, "allegations": 1}},
-        job_id=job.job_id)["data"]
+    dossier = ctx.get("research_dossier")
+    if not dossier:
+        dossier = llm.generate_json(
+            "STAGE:dossier\nBuild a Turkish true-crime case dossier from verified public "
+            "records. Return case_title, jurisdiction, case_status, as_of_date, timeline, "
+            "sources and allegations. Every source must include id, HTTPS url, publisher "
+            "and type (court_record, official_statement, official_document or "
+            "reputable_journalism). Every material allegation must include a legal status "
+            "(allegation, investigation, charged, trial, convicted, acquitted, appeal, "
+            "overturned, unresolved or unknown) and at least two independent source IDs. "
+            "Conviction claims must cite a primary court/official source. Every timeline "
+            "event must include date, event and source_ids. Protect victims, minors and "
+            "private individuals. No sensationalism, doxxing or invented facts.\nCASE: "
+            + (job.topic or "cold case"),
+            schema={"stage": "dossier",
+                    "required": ["case_title", "jurisdiction", "case_status", "as_of_date",
+                                 "timeline", "sources", "allegations",
+                                 "victims_protected", "minors_protected", "sensational"],
+                    "types": {"case_title": "str", "sources": "list", "allegations": "list"},
+                    "min_items": {"sources": 2, "allegations": 1}},
+            job_id=job.job_id)["data"]
 
-    blockers: List[str] = []
-    if len({str(s.get("id")) for s in dossier.get("sources", [])}) < 2:
-        blockers.append("fewer than two independent sources")
-    for i, item in enumerate(dossier.get("allegations", []), start=1):
-        status = str(item.get("status", "")).lower()
-        if status not in ALLOWED_CASE_STATUS:
-            blockers.append(f"allegation {i} has unlabelled legal status")
-        if not item.get("sources"):
-            blockers.append(f"allegation {i} has no source")
-    if not dossier.get("victims_protected", False):
-        blockers.append("victim protection not confirmed")
-    if not dossier.get("minors_protected", False):
-        blockers.append("minor protection not confirmed")
-    if dossier.get("sensational", False):
-        blockers.append("sensational framing rejected")
+    blockers = validate_dossier("true-crime", dossier)
 
     if blockers:
         report("qa", 100, "blocked by legal/editorial gate")
@@ -424,11 +433,25 @@ def true_crime(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[st
     report("writing", 30, "writing Turkish script")
     script = llm.generate_json(
         "STAGE:script\nTurkish investigative narration, 40-55 seconds, neutral tone, "
-        "no sensationalism. JSON only.\nDOSSIER:\n" + json.dumps(dossier)[:6000],
+        "no sensationalism. Every scene must include source_ids from the dossier and a "
+        "legal/evidentiary status. Never present an allegation as a conviction. JSON only.\n"
+        "DOSSIER:\n" + json.dumps(dossier)[:6000],
         schema={"stage": "script", "required": ["title", "scenes"],
                 "types": {"title": "str", "scenes": "list"},
                 "min_items": {"scenes": 4}},
         job_id=job.job_id)["data"]
+    script_errors = validate_script_references("true-crime", script, dossier)
+    if script_errors:
+        blockers.extend(script_errors)
+        report("qa", 100, "blocked by script evidence gate")
+        result = qa.evaluate({"research": 90, "script": 0, "visuals": 0, "narration": 0,
+                              "audio": 0, "subtitles": 0, "rendering": 0,
+                              "compliance": 0},
+                             blocking_failures=blockers, job_id=job.job_id)
+        result.update({"studio": "true-crime", "language": "tr",
+                       "publishing_enabled": False, "artifacts": [],
+                       "blocked_reasons": blockers, "topic": job.topic})
+        return result
     for item in script.get("scenes", []):
         item.setdefault("caption", item.get("narration", ""))
 
@@ -483,31 +506,32 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
     long = _dims(ctx, "landscape")
     required_words = max(120, int(round(long["seconds"] * MIN_WORDS_PER_SECOND)))
     report("research", 5, "validating chronology")
-    research = _deep_generate(
-        llm,
-        "STAGE:research\nEvidence-based historical research. Return a timeline with "
-        "explicit ordering, sources and a fixed narrator persona for continuity.\n"
-        "LANGUAGE: English only. Every claim must be traceable to a named source.\n"
-        "VISUAL STYLE: " + DEEP_HISTORY_STYLE + "\n"
-        "TOPIC: " + (job.topic or "the Silk Road"),
-        schema={"stage": "research",
-                "required": ["topic", "timeline", "sources", "narrator"],
-                "types": {"topic": "str", "timeline": "list", "sources": "list",
-                          "narrator": "dict"},
-                "min_items": {"timeline": 4, "sources": 2}},
-        job_id=job.job_id)
+    research = ctx.get("research_dossier")
+    if not research:
+        research = _deep_generate(
+            llm,
+            "STAGE:research\nEvidence-based historical research. Return a timeline with "
+            "explicit ordering, sources and a fixed narrator persona for continuity. "
+            "Every source must include id, HTTPS url, publisher and type (primary, academic, "
+            "museum_archive, archive or reputable_reference). Every timeline event must "
+            "include order, year, event and at least two independent source_ids. Include "
+            "at least one primary or archival source.\n"
+            "LANGUAGE: English only. Every claim must be traceable to a named source.\n"
+            "VISUAL STYLE: " + DEEP_HISTORY_STYLE + "\n"
+            "TOPIC: " + (job.topic or "the Silk Road"),
+            schema={"stage": "research",
+                    "required": ["topic", "timeline", "sources", "narrator"],
+                    "types": {"topic": "str", "timeline": "list", "sources": "list",
+                              "narrator": "dict"},
+                    "min_items": {"timeline": 4, "sources": 2}},
+            job_id=job.job_id)
     if research.get("_moderation_blocked"):
         return _educational_fallback(job, ctx, report)
 
-    order = [int(item.get("order", i))
-             for i, item in enumerate(research.get("timeline", []), start=1)]
-    if order != sorted(order):
-        raise RuntimeError("deep-history chronology gate: timeline is out of order")
-    if len({str(s.get("id")) for s in research.get("sources", [])}) < 2:
-        raise RuntimeError("deep-history research gate: fewer than two sources")
+    research_errors = validate_dossier("deep-history", research)
+    if research_errors:
+        raise RuntimeError("deep-history research gate: " + "; ".join(research_errors))
     narrator = research.get("narrator") or {}
-    if not narrator.get("name"):
-        raise RuntimeError("deep-history continuity gate: narrator persona missing")
 
     report("writing", 25, "writing long-form narrative")
     narrator = research.get("narrator") or {}
@@ -515,7 +539,8 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
         "STAGE:script\nWrite one coherent long-form documentary narrative with "
         "chapters, not separate shorts. Keep the same narrator. English only. "
         f"At least {required_words} spoken words for the {int(long['seconds'])}-second "
-        "landscape cut; do not pad with silence. JSON only.\n"
+        "landscape cut; do not pad with silence. Every chapter must include source_ids "
+        "from the research dossier. JSON only.\n"
         "VISUAL STYLE: " + DEEP_HISTORY_STYLE + "\n"
         "NARRATOR: " + str(narrator.get("name") or "the recurring explorer") + "\n"
         "RESEARCH:\n" + json.dumps(research)[:6000]
@@ -535,6 +560,9 @@ def deep_history(job: Job, ctx: Dict[str, Any], report: Report = _noop) -> Dict[
                                  f"{DEEP_HISTORY_STYLE}")
 
     synthetic = bool(research.get("synthetic") or script.get("synthetic"))
+    script_errors = validate_script_references("deep-history", script, research)
+    if script_errors:
+        raise RuntimeError("deep-history script evidence gate: " + "; ".join(script_errors))
     allow_tts = ctx.get("allow_tts", True)
     script_words = _word_count(script.get("chapters", []))
     if not synthetic and script_words < required_words:

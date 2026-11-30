@@ -6,6 +6,7 @@ import hmac
 import json
 import urllib.error
 import urllib.request
+import urllib.parse
 from typing import Any, Callable, Dict, Optional, Tuple
 
 Transport = Callable[[str, str, Dict[str, str], bytes], Tuple[int, str]]
@@ -32,7 +33,15 @@ def sign(secret: str, body: bytes) -> str:
 class JobClient:
     def __init__(self, base_url: str, secret: str, *,
                  transport: Optional[Transport] = None):
-        self.base_url = (base_url or "").rstrip("/")
+        raw = (base_url or "").strip()
+        if raw and "://" not in raw:
+            raw = "https://" + raw
+        parsed = urllib.parse.urlsplit(raw) if raw else None
+        self.base_url = (
+            f"{parsed.scheme}://{parsed.netloc}"
+            if parsed and parsed.scheme in ("https", "http") and parsed.netloc
+            else raw.rstrip("/")
+        )
         self.secret = (secret or "").strip()
         self.transport = transport or _default_transport
 

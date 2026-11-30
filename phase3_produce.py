@@ -28,6 +28,7 @@ from shared.production.render import ensure_tools  # noqa: E402
 from shared.production.synthetic import SyntheticLLM  # noqa: E402
 from shared.production.usage import UsageLedger  # noqa: E402
 from shared.production.jobclient import JobClient  # noqa: E402
+from free_video import search_free_videos, download_video  # noqa: E402
 
 STUDIO_BY_DIR = {
     "faceless-studio": "trendscope",
@@ -112,6 +113,10 @@ def main(argv: List[str]) -> int:
         "require_grounded_research": args.mode != "synthetic",
         "require_assets": args.mode != "synthetic" and studio != "deep-history",
         "visual_engine": "stickman" if studio == "deep-history" else "licensed-stock",
+        "video_broll": args.mode != "synthetic" and studio == "trendscope",
+        "free_video_search": search_free_videos,
+        "free_video_download": download_video,
+        "video_cache_dir": os.path.join(outdir, "free-video-cache"),
         "voice": env.get("TTS_VOICE", "en-US-GuyNeural"),
         "voice_tr": env.get("TTS_VOICE_TR", "tr-TR-AhmetNeural"),
     }

@@ -174,14 +174,25 @@ class GeminiProvider(Provider):
         if self.ledger:
             self.ledger.check(job_id, estimated_tokens=estimate)
 
-        body = json.dumps({
+        grounded_research = (
+            str(self.env.get("GEMINI_SEARCH_GROUNDING", "")).strip().lower() in ("1", "true", "yes")
+            and "STAGE:research" in prompt.upper()
+        )
+        generation_config = {
+            "temperature": float(temperature),
+            "maxOutputTokens": int(max_output_tokens),
+        }
+        # Google Search grounding and strict responseMimeType can conflict on
+        # some model versions; prompt-level JSON plus parser validation is used.
+        if not grounded_research:
+            generation_config["responseMimeType"] = "application/json"
+        request_data = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": float(temperature),
-                "maxOutputTokens": int(max_output_tokens),
-            },
-        }).encode()
+            "generationConfig": generation_config,
+        }
+        if grounded_research:
+            request_data["tools"] = [{"google_search": {}}]
+        body = json.dumps(request_data).encode()
         url = f"{BASE}/models/{urllib.parse.quote(chosen)}:generateContent?key={urllib.parse.quote(self.key)}"
         headers = {"Content-Type": "application/json", "User-Agent": "opshub-phase3/1.0"}
 
@@ -196,7 +207,20 @@ class GeminiProvider(Provider):
                 if status == 200:
                     payload = self._parse(text)
                     self.last_usage = dict(payload.get("_usage") or {})
-                    errors = validate_schema(payload.get("data"), schema)
+                    data = payload.get("data")
+                    grounding = payload.get("_grounding") or {}
+                    grounded_sources = []
+                    for chunk in grounding.get("groundingChunks") or []:
+                        web = chunk.get("web") or {}
+                        uri = str(web.get("uri") or "").strip()
+                        if uri and uri.startswith(("https://", "http://")):
+                            grounded_sources.append({
+                                "title": str(web.get("title") or "")[:240],
+                                "url": uri[:1000],
+                            })
+                    if isinstance(data, dict) and grounded_sources:
+                        data["_grounding_sources"] = grounded_sources
+                    errors = validate_schema(data, schema)
                     if errors:
                         raise ProviderError("schema validation failed: " + "; ".join(errors[:5]),
                                             provider=self.name, retryable=False)
@@ -208,7 +232,7 @@ class GeminiProvider(Provider):
                             latency_ms=int((time.time() - started) * 1000),
                             attempts=attempt, ok=True)
                     return {
-                        "data": payload.get("data"),
+                        "data": data,
                         "provider": self.name,
                         "model": chosen,
                         "usage": self.last_usage,
@@ -252,8 +276,10 @@ class GeminiProvider(Provider):
             except ValueError:
                 raise ProviderError("model output was not JSON", provider=self.name) from None
         usage = raw.get("usageMetadata") or {}
+        candidate = candidates[0] or {}
         return {
             "data": data,
+            "_grounding": candidate.get("groundingMetadata") or {},
             "_usage": {
                 "prompt_tokens": int(usage.get("promptTokenCount", 0) or 0),
                 "completion_tokens": int(usage.get("candidatesTokenCount", 0) or 0),

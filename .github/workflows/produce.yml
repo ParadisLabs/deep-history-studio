@@ -14,6 +14,11 @@ permissions:
 
 jobs:
   produce:
+    # Production stays MANUAL by default. The daily cron is inert unless the
+    # repository variable DEEP_HISTORY_PRODUCTION_ENABLED=true is set, so a
+    # schedule can never bypass the production safety gate. Manual dispatch and
+    # an explicit OpsHub dispatch still run normally.
+    if: github.event_name != 'schedule' || vars.DEEP_HISTORY_PRODUCTION_ENABLED == 'true'
     runs-on: ubuntu-latest
     env:
       OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}

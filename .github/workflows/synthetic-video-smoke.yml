@@ -14,10 +14,6 @@ on:
         description: "Synthetic test topic"
         required: false
         default: "Deep History synthetic render validation"
-      synthetic:
-        description: "Use deterministic synthetic content"
-        type: boolean
-        default: true
   repository_dispatch:
     types: [opshub.synthetic_smoke]
 
@@ -38,8 +34,8 @@ jobs:
       HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
       OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
       OPSHUB_STUDIO: deep-history
-      LANDSCAPE_SECONDS: ${{ (github.event_name == 'push' || github.event.client_payload.synthetic == true || inputs.synthetic) && '45' || '480' }}
-      LANDSCAPE_FPS: ${{ (github.event_name == 'push' || github.event.client_payload.synthetic == true || inputs.synthetic) && '15' || '24' }}
+      LANDSCAPE_SECONDS: "45"
+      LANDSCAPE_FPS: "15"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,12 +51,11 @@ jobs:
       - name: Render deterministic synthetic video
         env:
           TOPIC: ${{ inputs.topic || github.event.client_payload.topic || 'Deep History synthetic render validation' }}
-          SYNTHETIC: ${{ github.event_name == 'push' || inputs.synthetic || github.event.client_payload.synthetic }}
+
         run: |
           set -euo pipefail
-          ARGS=(--out artifacts/production --json)
+          ARGS=(--out artifacts/production --json --mode synthetic --no-tts)
           if [ -n "${TOPIC:-}" ]; then ARGS+=(--topic "$TOPIC"); fi
-          if [ "${SYNTHETIC:-false}" = "true" ]; then ARGS+=(--mode synthetic --no-tts); fi
           python phase3_produce.py "${ARGS[@]}" | tee production.json
       - name: Report QA to OpsHub
         if: always()

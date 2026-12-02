@@ -1,4 +1,12 @@
 
+## Production modes and safety
+
+- `synthetic-video-smoke.yml` is **synthetic-only**: a short 45-second, 15-fps QA render with `--mode synthetic --no-tts`. It does not call live content-generation or TTS providers. Its MP4 is a test artifact, not a publishable episode. OpsHub's dashboard test action triggers this workflow through `opshub.synthetic_smoke`.
+- The legacy series workflow `produce.yml` is gated by the repository variable `PRODUCTION_ENABLED=true`. Its daily schedule and OpsHub production dispatch remain held while that variable is unset.
+- `phase3-production.yml` is a separate manual workflow and defaults to synthetic mode. A live run requires an explicit `synthetic=false` selection and `PHASE3_LIVE_PRODUCTION_ENABLED=true`; the synthetic smoke workflow cannot be switched into live mode.
+- The native stick-figure renderer in `shared/production/stickman.py` is the canonical Deep History visual direction. Keep it separate from the legacy image/narration renderer.
+- This repository does not publish to social platforms. OpsHub's publishing queue is request-only; direct/public uploads remain disabled.
+
 ## Creative direction
 
 See [Deep History Stickman Direction & Acceptance](docs/creative-direction/DEEP_HISTORY_STICKMAN_GUIDE.md) for the visual consistency, pacing, audio, licensing and review contract.

@@ -1,0 +1,127 @@
+name: Render stored episode
+
+# Renders a committed Deep History script into a real MP4 (narration, keyframes,
+# SRT, receipt) without calling an AI writer. This is the route OpsHub's studio
+# launchpad uses for a production that is already written.
+#
+#   client_payload: {job_id, studio: "deep-history", episode: "ep001-...", topic}
+#
+# No publishing happens here: the MP4 stays an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "Episode directory under episodes/ (for example ep001-a-day-in-the-life-of-a-roman-legionary)"
+        required: true
+  repository_dispatch:
+    types: [opshub.render_stored]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-stored
+  cancel-in-progress: false
+
+jobs:
+  render:
+    if: vars.PRODUCTION_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
+      HUB_URL: ${{ secrets.HUB_URL }}
+      OPSHUB_URL: ${{ secrets.OPSHUB_URL }}
+      HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
+      EPISODE: ${{ inputs.episode || github.event.client_payload.episode }}
+      TOPIC: ${{ github.event.client_payload.topic }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          ffmpeg -version | head -1
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Validate the requested episode
+        run: |
+          set -euo pipefail
+          case "${EPISODE:-}" in
+            ep[0-9][0-9][0-9]-*) ;;
+            *) echo "A stored episode slug is required (ep001-...)."; exit 1 ;;
+          esac
+          test -f "episodes/${EPISODE}/script.json" || {
+            echo "episodes/${EPISODE}/script.json does not exist."; exit 1; }
+          python -c "import json,sys; s=json.load(open('episodes/${EPISODE}/script.json')); print('episode:', s.get('title'))"
+
+      - name: Report start to OpsHub
+        run: python job_report.py running rendering 5 "stored episode render starting" || true
+
+      - name: Render (real narration, keyframes, SRT)
+        run: |
+          set -o pipefail
+          python produce_episode.py --episode "episodes/${EPISODE}" --out artifacts/production 2>&1 | tee render.log
+
+      - name: Report the real result to OpsHub
+        if: always()
+        run: |
+          python - <<'PY' || true
+          import json, os, subprocess, sys
+          slug = os.environ.get("EPISODE", "")
+          receipt = f"artifacts/production/{slug}.receipt.json"
+          if not os.path.isfile(receipt):
+              subprocess.run([sys.executable, "job_report.py", "failed", "rendering", "0",
+                              "stored episode render failed - see the run log"], check=False)
+              raise SystemExit(0)
+          data = json.load(open(receipt))
+          validation = data.get("validation") or {}
+          status = validation.get("status") or "unknown"
+          detail = (f"stored episode rendered: {data.get('beats')} beats, "
+                    f"{validation.get('duration', '?')}s, QA {status}")
+          subprocess.run([sys.executable, "job_report.py",
+                          "awaiting_approval" if status == "passed" else "failed",
+                          "approval" if status == "passed" else "rendering",
+                          "100" if status == "passed" else "0",
+                          detail, f"artifacts/production/{slug}.mp4"], check=False)
+          PY
+
+      - name: Announce the episode to the hub
+        if: success()
+        run: |
+          python - <<'PY' || true
+          import json, os, re
+          import hub
+          slug = os.environ.get("EPISODE", "")
+          script_path = f"episodes/{slug}/script.json"
+          title = ""
+          if os.path.isfile(script_path):
+              title = json.load(open(script_path)).get("title") or ""
+          match = re.match(r"ep(\d{3})", slug)
+          number = int(match.group(1)) if match else 1
+          ok = hub.emit_episode_ready(series_id="deep-history", episode_number=number,
+                                      title=title, engine_version="stored-script-render",
+                                      artifact=f"artifacts/production/{slug}.mp4")
+          print("[hub] episode_ready:", ok)
+          PY
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stored-episode-render
+          path: |
+            artifacts/production/*.mp4
+            artifacts/production/*.srt
+            artifacts/production/*.receipt.json
+            artifacts/production/*.thumb.png
+            render.log
+          if-no-files-found: warn
+          retention-days: 30

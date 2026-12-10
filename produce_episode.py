@@ -168,6 +168,12 @@ def main(argv: List[str]) -> int:
     if not episode_dir.is_absolute():
         episode_dir = (HERE / episode_dir).resolve()
     script, beats = load_beats(episode_dir, args.limit or None)
+    # A stored script written for another studio (for example Turkish) must not
+    # be rendered as a Deep History episode.
+    from writer import language_errors
+    problems = language_errors(script)
+    if problems:
+        raise SystemExit("language gate: " + "; ".join(problems))
     slug = episode_dir.name
     out_dir = Path(args.out) if os.path.isabs(args.out) else (HERE / args.out)
     work = out_dir / "work" / slug

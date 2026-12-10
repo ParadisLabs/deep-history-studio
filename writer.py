@@ -231,6 +231,44 @@ def parse_llm_json(raw):
         return json.loads(fixed)
 
 
+TURKISH_MARKERS = ("\u0131", "\u015f", "\u011f", "\u0130", "\u015e", "\u011e")
+TURKISH_WORDS = {
+    "bir", "ve", "i\u00e7in", "ile", "bu", "olarak", "gibi", "daha", "ama", "ben",
+    "onun", "kadar", "sonra", "\u00e7ok", "her", "de\u011fil", "oldu", "var", "yok",
+}
+ENGLISH_WORDS = {
+    "the", "and", "of", "to", "in", "was", "were", "that", "with", "for", "they",
+    "this", "from", "his", "her", "not", "but", "had", "have", "would", "by", "as",
+}
+
+
+def language_errors(script):
+    """Reject a non-English script before it can be saved as Deep History.
+
+    Deep History is the English studio. Turkish narration here is a routing or
+    configuration defect, so it must fail loudly instead of shipping.
+    """
+    parts = [str(script.get("title") or ""), str(script.get("description") or "")]
+    for chapter in script.get("chapters") or []:
+        parts.append(str(chapter.get("chapter_title") or ""))
+        for beat in chapter.get("beats") or []:
+            parts.append(str(beat.get("narration") or ""))
+    text = " ".join(parts)
+    tokens = re.findall(r"[^\W\d_]+", text.lower(), flags=re.UNICODE)
+    if not tokens:
+        return ["script has no readable text"]
+    turkish = sum(1 for token in tokens if token in TURKISH_WORDS)
+    english = sum(1 for token in tokens if token in ENGLISH_WORDS)
+    markers = sum(text.count(ch) for ch in TURKISH_MARKERS)
+    errors = []
+    if markers >= 3:
+        errors.append(f"script contains {markers} Turkish-specific letters; Deep History writes English")
+    if turkish >= 5 and turkish > english:
+        errors.append(f"script looks Turkish ({turkish} Turkish vs {english} English words); "
+                      "Deep History writes English")
+    return errors
+
+
 def word_count(script):
     """Total spoken narration words across all chapters/beats."""
     total = 0
@@ -246,6 +284,9 @@ def validate_script(script, topic):
         raise ValueError("script is not a dict")
     if not isinstance(script.get("chapters"), list) or not script["chapters"]:
         raise ValueError("script has no chapters")
+    language_problems = language_errors(script)
+    if language_problems:
+        raise ValueError("language gate: " + "; ".join(language_problems))
 
     for i, ch in enumerate(script["chapters"]):
         ch.setdefault("chapter_title", f"Part {i + 1}")

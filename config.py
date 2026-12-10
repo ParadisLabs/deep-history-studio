@@ -6,18 +6,18 @@ Every creative knob lives here. Change values freely; the engine reads them.
 # ---------------- identity ----------------
 STUDIO_NAME = "Deep History Studio"
 ENGINE_VERSION = "v1"
-LANGUAGE = "Turkish"
+# Deep History is the English history studio. Turkish output belongs to
+# faceless-turkce-studio; a Turkish script here was a real defect.
+LANGUAGE = "English"
 
 # ---------------- voice (edge-tts) ----------------
 # Chill documentary narrator. Swap freely:
 #   en-US-GuyNeural        warm, conversational chill (default)
 #   en-US-ChristopherNeural deep & steady (v1 voice)
 #   en-GB-RyanNeural       British documentary vibe
-VOICE = "tr-TR-AhmetNeural"
+VOICE = "en-US-GuyNeural"
 # Slightly slower than default reads as "chill"
-# Optimal for Turkish engagement: slightly slower than default reads as "chill" but engaging
-# Research suggests -15% to -10% for better comprehension and retention
-VOICE_RATE = "-15%"
+VOICE_RATE = "-10%"
 VOICE_PITCH = "-1Hz"
 
 # ---------------- episode shape ----------------
@@ -35,10 +35,14 @@ MAX_CHAPTERS = 7
 # prompt so all images share one visual identity. Do not remove the
 # consistent elements (line weight, paper, single accent color).
 # Vertical 9:16 framing optimized for TikTok/YouTube Shorts engagement.
-STYLE_SUFFIX = ("cinematic photorealistic still, shot on 85mm lens, shallow depth of field, volumetric golden-hour light with soft god rays, rich film grain, deep teal and amber color grade, hyper-detailed skin and fabric textures, dramatic composition, prestige TV quality, vertical 9:16 framing, absolutely no text, no letters, no words, portrait close-up, rule of thirds, gaze direction")
+# The established identity is hand-drawn stick figures on warm paper. A
+# photorealistic prompt would contradict it and could look like fake archival
+# footage, so the style stays explicitly illustrated.
+STYLE_SUFFIX = ("hand-drawn historical stick-figure documentary illustration, slim expressive stick people, warm paper background, fine ink contours, muted map and artefact accents, vertical 9:16 framing, absolutely no text, no letters, no words")
 
 # Negative guidance where the provider supports it
-IMAGE_NEGATIVE = "text, letters, words, captions, watermark, realistic photo, photorealistic, color photograph"
+IMAGE_NEGATIVE = ("text, letters, words, captions, watermark, realistic photo, photorealistic, "
+                  "color photograph, fake archival footage, gore")
 
 # ---------------- captions ----------------
 CAPTIONS = True

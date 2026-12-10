@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   render:
-    if: vars.PRODUCTION_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    if: vars.PRODUCTION_ENABLED == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'repository_dispatch' && github.event.action == 'opshub.render_stored')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:

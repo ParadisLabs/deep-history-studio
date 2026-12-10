@@ -25,7 +25,11 @@ concurrency:
 
 jobs:
   render:
-    if: vars.PRODUCTION_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    # OpsHub's launchpad dispatches this exact repository_dispatch event. A
+    # stored-script render calls no AI writer and publishes nothing, so it does
+    # not depend on the live-production switch. Without this clause every
+    # OpsHub launch was created and then skipped by the job gate.
+    if: vars.PRODUCTION_ENABLED == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'repository_dispatch' && github.event.action == 'opshub.render_stored')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:

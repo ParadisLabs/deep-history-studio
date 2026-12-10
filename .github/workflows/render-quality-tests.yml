@@ -13,6 +13,7 @@ on:
       - "shared/production/**"
       - "research/dossiers/**"
       - ".github/workflows/phase3-production.yml"
+      - ".github/workflows/render-stored-episode.yml"
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/render-quality-tests.yml"
@@ -53,6 +54,6 @@ jobs:
       - name: Install studio dependencies
         run: pip install -r requirements.txt
       - name: Compile production pipeline and renderer
-        run: python -m py_compile pipeline.py renderer.py render_quality.py hub.py job_report.py free_video.py
+        run: python -m py_compile pipeline.py renderer.py render_quality.py hub.py job_report.py free_video.py produce_episode.py
       - name: Run studio tests
         run: python -m unittest discover -s tests -v

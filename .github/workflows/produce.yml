@@ -1,33 +1,54 @@
 name: Deep History Studio
 
+# OpsHub triggers this studio with a repository_dispatch.
+# client_payload: {job_id, topic, research_dossier, synthetic}
+#
+# The legacy series pipeline (pipeline.py) is retired. This workflow now runs
+# the Phase 3 production path only. It defaults to a synthetic, non-publishable
+# QA render. A live render requires synthetic=false, a validated dossier under
+# research/dossiers/ and the repository variable PHASE3_LIVE_PRODUCTION_ENABLED
+# set to true. Nothing is uploaded or published by this workflow.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 6 * * *"
-  # OpsHub triggers this studio with a repository_dispatch.
-  # client_payload: {topic, reason}  — topic overrides the queue for that run.
+    inputs:
+      topic:
+        description: "Topic brief (or the case title that matches the dossier)"
+        required: false
+      research_dossier:
+        description: "Committed JSON dossier under research/dossiers/ (required for live runs)"
+        required: false
+      synthetic:
+        description: "Use deterministic synthetic content (no AI calls)"
+        type: boolean
+        default: true
   repository_dispatch:
     types: [opshub.produce, opshub.run]
 
 permissions:
-  contents: write
+  contents: read
 
-# Serialize production runs so memory/topic commits cannot race each other.
 concurrency:
   group: deep-history-production
   cancel-in-progress: false
 
 jobs:
   produce:
-    # GLOBAL SAFETY HOLD: enable only after compliance and API setup.
-    if: vars.PRODUCTION_ENABLED == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       OPSHUB_JOB_ID: ${{ github.event.client_payload.job_id }}
       OPSHUB_STUDIO: deep-history
       HUB_URL: ${{ secrets.HUB_URL }}
       OPSHUB_URL: ${{ secrets.OPSHUB_URL }}
       HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API }}
+      TOPIC: ${{ inputs.topic || github.event.client_payload.topic || '' }}
+      DOSSIER: ${{ inputs.research_dossier || github.event.client_payload.research_dossier || '' }}
+      # Only a manual workflow_dispatch with synthetic=false can request a live run.
+      # OpsHub repository_dispatch runs stay synthetic and non-publishable.
+      SYNTHETIC: ${{ github.event_name == 'workflow_dispatch' && inputs.synthetic == false && 'false' || 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,175 +58,60 @@ jobs:
         with:
           python-version: "3.11"
 
-      # Cache ONLY heavy episode media. `memory/` must NOT be cached: the
-      # restore runs after checkout, so a cached copy silently overwrites the
-      # committed topics.json/state.json — that clobbered the topic queue and
-      # made every run fail with "no queued topics" (2026-10-28/29 failures).
-      # memory/ is small and git-owned; git is the single source of truth.
-      - name: Restore episode work (images/audio/script) from cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            episodes/*/images
-            episodes/*/audio
-            episodes/*/script.json
-            episodes/*/shotlist.json
-          key: dhs-work-${{ github.run_id }}
-          restore-keys: |
-            dhs-work-
-
-      - name: Enforce committed memory state (guard against cache clobber)
-        run: git checkout -- memory/ 2>/dev/null || true
-
-      - name: Install deps
-        run: |
-          set -o pipefail
-          pip install -r requirements.txt 2>&1 | tee install.log && true
-          test ${PIPESTATUS[0]} -eq 0
-
-      - name: Install ffmpeg (runner images no longer ship it)
+      - name: Install FFmpeg and fonts
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           ffmpeg -version | head -1
           ffprobe -version | head -1
 
-      - name: report start to OpsHub
-        run: python job_report.py running research 1 "pipeline starting" || true
+      - name: Install Python deps
+        run: pip install -r requirements.txt
 
-      - name: Write (research + script)
-        id: write
+      - name: Refuse live production without the explicit gate
+        if: env.SYNTHETIC == 'false' && vars.PHASE3_LIVE_PRODUCTION_ENABLED != 'true'
         run: |
-          set -o pipefail
-          python pipeline.py write 2>&1 | tee write.log
-        env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          HUB_PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-
-      - name: Produce (images + narration + render)
-        id: produce
-        run: |
-          set -o pipefail
-          python pipeline.py produce 2>&1 | tee produce.log
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-
-      - name: Notify (Telegram + hub)
-        id: notify
-        if: success()
-        run: |
-          set -o pipefail
-          python pipeline.py notify 2>&1 | tee notify.log
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          HUB_URL: ${{ secrets.HUB_URL }}
-          OPSHUB_URL: ${{ secrets.OPSHUB_URL }}
-          HUB_WEBHOOK_SECRET: ${{ secrets.HUB_WEBHOOK_SECRET }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-
-      - name: report completion to OpsHub
-        if: success()
-        run: python job_report.py awaiting_approval approval 100 "render complete" || true
-
-      - name: Artifact fallback if Telegram failed
-        if: always() && steps.notify.outcome != 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: episode-video
-          path: episodes/*.mp4
-          retention-days: 30
-
-      - name: Commit memory (only on success)
-        # Commit as soon as produce succeeded — a later notify failure must not
-        # lose the topic retirement, or the next run repeats this episode.
-        if: always() && steps.produce.outcome == 'success'
-        run: |
-          git config user.name "deep-history-studio"
-          git config user.email "actions@github.com"
-          git add memory/ episodes/*/script.json episodes/*/shotlist.json
-          git diff --cached --quiet || git commit -m "episode: auto"
-          # Rebase generated memory/episode metadata if main advanced after checkout.
-          # Never force-push production history.
-          for attempt in 1 2 3; do
-            git fetch origin main
-            git rebase origin/main
-            if git push origin HEAD:main; then
-              exit 0
-            fi
-            echo "Push attempt ${attempt} failed; refreshing main."
-            sleep $((attempt * 2))
-          done
-          echo "Unable to push production memory after 3 attempts." >&2
+          echo "Live production is locked. Set PHASE3_LIVE_PRODUCTION_ENABLED=true only after credentials, compliance and operator approval are verified. The legacy pipeline is retired."
           exit 1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Always save logs as artifact
+      - name: Report start to OpsHub
+        run: python job_report.py running research 1 "phase 3 production starting" || true
+
+      - name: Render with the Phase 3 pipeline
+        id: render
+        run: |
+          set -euo pipefail
+          ARGS=(--out artifacts/production --json)
+          if [ "${SYNTHETIC}" = "false" ]; then
+            if [ -z "${TOPIC:-}" ] || [ -z "${DOSSIER:-}" ]; then
+              echo "Live production requires both a topic and a research dossier under research/dossiers/."
+              exit 1
+            fi
+            ARGS+=(--mode live --topic "$TOPIC" --research-dossier "$DOSSIER")
+          else
+            ARGS+=(--mode synthetic --no-tts)
+            if [ -n "${TOPIC:-}" ]; then ARGS+=(--topic "$TOPIC"); fi
+          fi
+          python phase3_produce.py "${ARGS[@]}" | tee production.json
+
+      - name: Report QA to OpsHub
+        if: always() && hashFiles('production.json') != ''
+        run: python report_production.py production.json || true
+
+      - name: Report failure to OpsHub
+        if: failure()
+        run: python job_report.py failed rendering 0 "phase 3 production failed - see logs" || true
+
+      - name: Upload video and QA artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: run-logs
+          name: deep-history-production
           path: |
-            install.log
-            write.log
-            produce.log
-            notify.log
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: report failure to OpsHub
-        if: failure()
-        run: python job_report.py failed rendering 0 "pipeline failed - see logs" || true
-
-      - name: Report result to Telegram (quota-aware)
-        if: failure()
-        run: |
-          python - << 'PYEOF'
-          import os, json, urllib.request
-          tok = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-          if tok.lower().startswith("bot"):
-              tok = tok[3:]
-          chat = os.environ.get("TELEGRAM_CHAT_ID", "")
-
-          step = "unknown step"
-          for name, oc in [("write", "${{ steps.write.outcome }}"),
-                           ("produce", "${{ steps.produce.outcome }}"),
-                           ("notify", "${{ steps.notify.outcome }}")]:
-              if oc == "failure":
-                  step = name
-                  break
-
-          log_file = f"{step}.log"
-          log_tail = ""
-          if os.path.exists(log_file):
-              with open(log_file, errors="replace") as f:
-                  log_tail = f.read()[-3000:]
-          if not log_tail:
-              log_tail = "(log not found — download the run-logs artifact)"
-
-          if "DAILY LIMIT" in log_tail or "daily free allocation" in log_tail:
-              text = ("⏳ Cloudflare daily neurons used up — run PAUSED, not broken.\n"
-                      "Re-run after UTC midnight; cached images resume where it stopped.\n\n"
-                      + log_tail[-1500:])
-          else:
-              text = (f"🧱 DEEP HISTORY STUDIO FAILED at step: {step}\n"
-                      "Log tail:\n" + log_tail)
-          text = text[:4000]
-
-          req = urllib.request.Request(
-              f"https://api.telegram.org/bot{tok}/sendMessage",
-              data=json.dumps({"chat_id": chat, "text": text}).encode(),
-              headers={"Content-Type": "application/json"},
-          )
-          try:
-              urllib.request.urlopen(req, timeout=30)
-          except Exception as e:
-              print(f"telegram report failed (non-fatal): {e}")
-          PYEOF
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+            artifacts/production/**/*.mp4
+            artifacts/production/**/*.srt
+            artifacts/production/**/manifest.json
+            artifacts/production/usage.json
+            production.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -58,6 +58,56 @@ def build_llm(env: Dict[str, str], mode: str, topic: str) -> Any:
     return ProviderChain(providers)
 
 
+def write_package_manifest(outdir: str, summary: Dict[str, Any], topic: str, studio: str,
+                           research_dossier: Dict[str, Any] | None) -> str:
+    """Write the downloadable package summary: files plus title/description/tags."""
+    jobs = summary.get("jobs") or []
+    job = jobs[0] if jobs else {}
+    result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    files: Dict[str, Any] = {}
+    for item in result.get("artifacts") or []:
+        if isinstance(item, dict) and item.get("type") == "video":
+            files = {
+                "video": item.get("path"),
+                "subtitles": item.get("subtitles"),
+                "thumbnail": item.get("thumbnail"),
+                "duration": item.get("duration"),
+                "width": item.get("width"),
+                "height": item.get("height"),
+            }
+            break
+    dossier = research_dossier or {}
+    title = topic or str(dossier.get("topic") or dossier.get("case_title") or "Untitled production")
+    description = str(dossier.get("editorial_angle") or dossier.get("summary") or "").strip()
+    if not description:
+        description = f"{studio} production: {title}"
+    stop = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "with", "as", "at", "by", "from", "that", "this", "its", "adds", "into"}
+    tags = []
+    for word in title.replace("-", " ").split():
+        cleaned = word.strip(".,:;!?\"'()").lower()
+        if len(cleaned) > 2 and cleaned not in stop and cleaned not in tags:
+            tags.append(cleaned)
+    tags = tags[:8]
+    package = {
+        "schema_version": "1.0",
+        "studio": studio,
+        "job_id": job.get("job_id") or "",
+        "status": job.get("status") or "",
+        "verdict": result.get("verdict") or job.get("verdict") or "",
+        "synthetic": bool(result.get("synthetic", False)),
+        "publishing_enabled": False,
+        "title": title,
+        "description": description,
+        "tags": tags,
+        "hashtags": ["#" + "".join(part.capitalize() for part in tag.split()) for tag in tags],
+        "files": files,
+    }
+    path = os.path.join(outdir, "package.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(package, handle, indent=2)
+    return path
+
+
 def main(argv: List[str]) -> int:
     studio = studio_name()
     parser = argparse.ArgumentParser(description=f"Phase 3 production: {studio}")
@@ -148,6 +198,7 @@ def main(argv: List[str]) -> int:
 
     summary = runner.run_all(ctx, topic=topic, studios_to_run=[studio], dedupe=True,
                               job_id=os.environ.get("OPSHUB_JOB_ID") or None)
+    write_package_manifest(outdir, summary, topic, studio, research_dossier)
     print(json.dumps(summary, indent=1, default=str) if args.json
           else f"{studio}: {summary['statuses']}")
     return 1 if summary["failed_or_cancelled"] else 0

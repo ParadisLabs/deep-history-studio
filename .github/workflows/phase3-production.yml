@@ -87,6 +87,8 @@ jobs:
             artifacts/production/**/*.mp4
             artifacts/production/**/*.srt
             artifacts/production/**/manifest.json
+            artifacts/production/**/*.png
+            artifacts/production/package.json
             artifacts/production/usage.json
             production.json
           if-no-files-found: warn

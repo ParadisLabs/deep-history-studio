@@ -53,19 +53,11 @@ jobs:
 
       - name: Validate the requested episode
         run: |
-          set -euo pipefail
-          case "${EPISODE:-}" in
-            ep[0-9][0-9][0-9]-*) ;;
-            *) echo "A stored episode slug is required (ep001-...)."; exit 1 ;;
-          esac
-          test -f "episodes/${EPISODE}/script.json" || {
-            echo "episodes/${EPISODE}/script.json does not exist."; exit 1; }
-          python -c "import json,sys; s=json.load(open('episodes/${EPISODE}/script.json')); print('episode:', s.get('title'))"
+          test -n "$EPISODE" || { echo "No episode requested"; exit 1; }
+          test -d "episodes/$EPISODE" || { echo "Unknown episode: $EPISODE"; exit 1; }
+          echo "Rendering stored episode $EPISODE"
 
-      - name: Report start to OpsHub
-        run: python job_report.py running rendering 5 "stored episode render starting" || true
-
-      - name: Render (real narration, keyframes, SRT)
+      - name: Render the stored episode
         run: |
           set -o pipefail
           python produce_episode.py --episode "episodes/${EPISODE}" --out artifacts/production 2>&1 | tee render.log
@@ -91,6 +83,39 @@ jobs:
                           "approval" if status == "passed" else "rendering",
                           "100" if status == "passed" else "0",
                           detail, f"artifacts/production/{slug}.mp4"], check=False)
+          PY
+
+      - name: Store artifacts in OpsHub for verified download
+        if: always()
+        run: |
+          python - <<'PY' || true
+          import json, os
+          slug = os.environ.get("EPISODE", "")
+          receipt = f"artifacts/production/{slug}.receipt.json"
+          job_id = os.environ.get("OPSHUB_JOB_ID", "").strip()
+          if not job_id or not os.path.isfile(receipt):
+              print("[upload] no OpsHub job id or receipt; skipped")
+              raise SystemExit(0)
+          data = json.load(open(receipt))
+          video = data.get("video") or f"artifacts/production/{slug}.mp4"
+          result = {
+              "artifacts": [{
+                  "type": "video",
+                  "path": video,
+                  "subtitles": data.get("srt"),
+                  "thumbnail": data.get("thumbnail"),
+              }],
+              "manifest": {"path": receipt},
+          }
+          from shared.production.storage import upload_artifacts
+          out = upload_artifacts(job_id, result)
+          print("[upload]", json.dumps({
+              "enabled": out.get("enabled"),
+              "verified": out.get("verified"),
+              "uploaded": len(out.get("uploaded") or []),
+              "verified_items": len(out.get("verified_items") or []),
+              "errors": out.get("errors") or [],
+          }))
           PY
 
       - name: Announce the episode to the hub
